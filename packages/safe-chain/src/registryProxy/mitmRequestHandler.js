@@ -242,6 +242,14 @@ function createProxyRequest(hostname, port, req, res, requestHandler) {
         /** @type {Buffer} */
         const originalBuffer = Buffer.concat(chunks);
 
+        // Responses to HEAD requests (and 204/304) keep headers such as
+        // content-encoding but have no body, so there is nothing to modify.
+        if (originalBuffer.length === 0) {
+          res.writeHead(statusCode, headers);
+          res.end();
+          return;
+        }
+
         try {
           let decodedBuffer = originalBuffer;
 

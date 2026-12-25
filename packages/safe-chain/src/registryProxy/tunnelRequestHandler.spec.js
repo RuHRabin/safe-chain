@@ -19,7 +19,12 @@ mock.module("net", {
 const { tunnelRequest } = await import("./tunnelRequestHandler.js");
 const { ui } = await import("../environment/userInteraction.js");
 
-async function createTunnel(t, viaProxy, closeBeforeConnect = false) {
+async function createTunnel(
+  t,
+  viaProxy,
+  closeBeforeConnect = false,
+  proxyStatusLine = "HTTP/1.1 200 Connection Established"
+) {
   const originalProxy = process.env.HTTPS_PROXY;
   const originalLowerProxy = process.env.https_proxy;
   delete process.env.HTTPS_PROXY;
@@ -55,7 +60,7 @@ async function createTunnel(t, viaProxy, closeBeforeConnect = false) {
     process.env.HTTPS_PROXY = `http://proxy-user:proxy-secret@127.0.0.1:${upstream.address().port}`;
     upstream.on("connect", (_req, socket) => {
       if (closeBeforeConnect) socket.end();
-      else socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      else socket.write(`${proxyStatusLine}\r\n\r\n`);
     });
   }
   proxy.on("connect", tunnelRequest);
@@ -114,6 +119,21 @@ for (const viaProxy of [false, true]) {
           /proxy closed connection before completing CONNECT/
         );
       });
+    }
+
+    if (viaProxy) {
+      for (const statusLine of [
+        "HTTP/1.0 200 Connection established",
+        "HTTP/1.1 204 No Content",
+      ]) {
+        it(`opens the tunnel when the proxy replies "${statusLine}"`, { timeout: 3000 }, async (t) => {
+          const { client, remote, errors } = await createTunnel(t, true, false, statusLine);
+          const received = once(remote, "data");
+          client.write("ping");
+          assert.equal((await received)[0].toString(), "ping");
+          assert.equal(errors.mock.callCount(), 0);
+        });
+      }
     }
 
     it("does not inject HTTP errors into an established tunnel", { timeout: 3000 }, async (t) => {

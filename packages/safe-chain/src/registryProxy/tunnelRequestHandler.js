@@ -263,8 +263,9 @@ function tunnelRequestViaProxy(req, clientSocket, head, proxyUrl) {
   proxySocket.once("data", (data) => {
     const response = data.toString();
 
-    // Check if CONNECT succeeded (HTTP/1.1 200)
-    if (response.startsWith("HTTP/1.1 200")) {
+    // Any 2xx status means the tunnel is open (RFC 9110, section 9.3.6).
+    // Some proxies answer with HTTP/1.0.
+    if (/^HTTP\/1\.[01] 2\d\d(?!\d)/.test(response)) {
       if (clientSocket.destroyed || clientSocket.writableEnded) {
         proxySocket.destroy();
         return;

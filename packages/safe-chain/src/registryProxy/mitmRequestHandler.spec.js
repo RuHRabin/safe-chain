@@ -7,6 +7,8 @@ describe("mitmRequestHandler", async () => {
   let capturedOptions;
   let resumed = false;
   let piped = false;
+  let upstreamBody = zlib.gzipSync(Buffer.from("rewritten body"));
+  const errors = [];
 
   mock.module("https", {
     defaultExport: {
@@ -44,8 +46,7 @@ describe("mitmRequestHandler", async () => {
           on: () => {},
           write: () => {},
           end: () => {
-            const payload = Buffer.from("rewritten body");
-            listeners["data"]?.(zlib.gzipSync(payload));
+            if (upstreamBody.length > 0) listeners["data"]?.(upstreamBody);
             listeners["end"]?.();
           },
           destroy: () => {},
@@ -73,12 +74,51 @@ describe("mitmRequestHandler", async () => {
     namedExports: {
       ui: {
         writeVerbose: () => {},
-        writeError: () => {},
+        writeError: (message) => errors.push(message),
       },
     },
   });
 
   const { mitmConnect } = await import("./mitmRequestHandler.js");
+
+  it("forwards a response without a body as is, without an error (#597)", async () => {
+    upstreamBody = Buffer.alloc(0);
+    const modifyBody = mock.fn((body) => body);
+    const interceptor = {
+      handleRequest: async () => ({
+        blockResponse: undefined,
+        checkResponseHeaders: () => undefined,
+        modifyRequestHeaders: (headers) => headers,
+        modifiesResponse: () => true,
+        modifyBody,
+      }),
+    };
+    mitmConnect(
+      { url: "registry.npmjs.org:443" },
+      { on: () => {}, write: () => {}, headersSent: false, writable: true, end: () => {} },
+      interceptor
+    );
+
+    const res = { headersSent: false, writeHead: mock.fn(), end: mock.fn() };
+    await capturedHandler(
+      {
+        url: "/lodash",
+        headers: {},
+        method: "HEAD",
+        on: (event, handler) => {
+          if (event === "end") handler();
+        },
+      },
+      res
+    );
+    upstreamBody = zlib.gzipSync(Buffer.from("rewritten body"));
+
+    assert.deepEqual(errors, []);
+    assert.equal(modifyBody.mock.callCount(), 0);
+    assert.equal(res.writeHead.mock.calls[0].arguments[0], 200);
+    assert.equal(res.writeHead.mock.calls[0].arguments[1]["content-encoding"], "gzip");
+    assert.equal(res.end.mock.callCount(), 1);
+  });
 
   it("sets content-length from the final compressed payload after body rewrite", async () => {
     const interceptor = {
